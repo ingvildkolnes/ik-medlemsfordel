@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0 - 01.12.2026
+- Medlemsfordelen skrives til tre egendefinerte felt i FluentCRM, så den kan brukes i e-post (Ingvild 01.12.2026): medlemsfordel_kode, medlemsfordel_saldo og medlemsfordel_gjelder_til. Oppdateres hver gang kupongen lagres (påfyll, kjøp, kansellering, endring i admin).
+- Én gang etter oppdatering: dagens tall skrives for alle medlemmer (første gang en administrator åpner wp-admin). Resultat i valget ik_mf_crm_sync_result.
+- Endrer bare disse tre feltene på kontakten, aldri navn eller annen kontaktdata.
+
 ## 1.2.0 - 01.12.2026
 - Knappen «Bruk medlemsfordelen» (Ingvild 01.12.2026). Vises når medlemmet har fjernet medlemsfordelen i handlekurven: i meldingen «Medlemsfordelen er spart til senere.» og under teksten fra kortkoden [ik_medlemsfordel]. Knappen legger medlemsfordelen på igjen og sender medlemmet tilbake til handlekurven.
 

@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       IK Medlemsfordel
  * Description:       Gir medlemmer i businessmedlemskapet et fast beløp til gode i nettbutikken hver måned. Beløpet ligger i en personlig WooCommerce-kupong per medlem.
- * Version:           1.2.0
+ * Version:           1.3.0
  * Author:            Ingvild Kolnes
  * Requires at least: 6.0
  * Requires PHP:      7.4
@@ -13,7 +13,7 @@
 
 defined( 'ABSPATH' ) || die( "Can't access directly" );
 
-define( 'IK_MF_VERSION', '1.2.0' );
+define( 'IK_MF_VERSION', '1.3.0' );
 define( 'IK_MF_OPTION', 'ik_mf_settings' );
 
 require_once plugin_dir_path( __FILE__ ) . 'modules/updater.php';
@@ -123,9 +123,15 @@ function ik_mf_get_or_create_coupon( $user_id = 0, $email = '' ) {
 	return $coupon;
 }
 
-/** Skriver kupongkoden til det egendefinerte feltet «Medlemsfordel kode» (medlemsfordel_kode) på kontakten i FluentCRM. */
+/**
+ * Skriver medlemsfordelen til egendefinerte felt på kontakten i FluentCRM (1.3.0, Ingvild 01.12.2026):
+ * «Medlemsfordel kode» (medlemsfordel_kode), «Medlemsfordel saldo» (medlemsfordel_saldo) og
+ * «Medlemsfordel gjelder til» (medlemsfordel_gjelder_til). Feltene må finnes i FluentCRM.
+ * Saldo og dato hentes på samme måte som teksten på Min side, så de alltid stemmer med den.
+ * Endrer bare disse tre feltene, aldri navn eller annen kontaktdata.
+ */
 function ik_mf_sync_crm( WC_Coupon $coupon, $user_id = 0, $email = '' ) {
-	if ( ! class_exists( '\FluentCrm\App\Models\Subscriber' ) ) {
+	if ( ! class_exists( '\\FluentCrm\\App\\Models\\Subscriber' ) ) {
 		return false;
 	}
 	$emails = array();
@@ -135,15 +141,83 @@ function ik_mf_sync_crm( WC_Coupon $coupon, $user_id = 0, $email = '' ) {
 	if ( $email ) {
 		$emails[] = $email;
 	}
-	foreach ( array_unique( array_map( 'strtolower', $emails ) ) as $e ) {
-		$contact = \FluentCrm\App\Models\Subscriber::where( 'email', $e )->first();
-		if ( $contact ) {
-			$contact->syncCustomFieldValues( array( 'medlemsfordel_kode' => $coupon->get_code() ), false );
-			return true;
+	$meta_email = $coupon->get_meta( '_ik_mf_email' );
+	if ( $meta_email ) {
+		$emails[] = $meta_email;
+	}
+	$emails = array_values( array_unique( array_filter( array_map( 'strtolower', $emails ) ) ) );
+	if ( ! $user_id ) {
+		foreach ( $emails as $e ) {
+			$u = get_user_by( 'email', $e );
+			if ( $u ) {
+				$user_id = $u->ID;
+				break;
+			}
 		}
 	}
-	return false;
+	if ( $user_id ) {
+		list( $balance, $exp, $active ) = ik_mf_balance( $user_id );
+		if ( $active ) {
+			$coupon = $active;
+		}
+	} else {
+		$exp     = $coupon->get_date_expires();
+		$balance = ( $exp && $exp->getTimestamp() < time() ) ? 0 : (float) $coupon->get_amount();
+	}
+	$values = array(
+		'medlemsfordel_kode'        => $coupon->get_code(),
+		'medlemsfordel_saldo'       => (string) ( floor( $balance ) == $balance ? (int) $balance : round( $balance, 2 ) ),
+		'medlemsfordel_gjelder_til' => $exp ? wp_date( 'j. F Y', $exp->getTimestamp() ) : '',
+	);
+	$done = false;
+	foreach ( $emails as $e ) {
+		$contact = \FluentCrm\App\Models\Subscriber::where( 'email', $e )->first();
+		if ( $contact ) {
+			$contact->syncCustomFieldValues( $values, false );
+			$done = true;
+		}
+	}
+	return $done;
 }
+
+/** Oppdaterer FluentCRM hver gang en medlemsfordel-kupong lagres (påfyll, kjøp, kansellering, endring i admin). */
+function ik_mf_on_coupon_saved( $coupon_id, $coupon = null ) {
+	$coupon = $coupon instanceof WC_Coupon ? $coupon : new WC_Coupon( $coupon_id );
+	if ( 0 !== strpos( (string) $coupon->get_code(), 'medlemsfordel-' ) || 'publish' !== get_post_status( $coupon->get_id() ) ) {
+		return;
+	}
+	ik_mf_sync_crm( $coupon, (int) $coupon->get_meta( '_ik_mf_user_id' ) );
+}
+add_action( 'woocommerce_new_coupon', 'ik_mf_on_coupon_saved', 20, 2 );
+add_action( 'woocommerce_update_coupon', 'ik_mf_on_coupon_saved', 20, 2 );
+
+/** Én gang etter oppdatering til 1.3.0: skriver dagens tall for alle medlemmer til FluentCRM. */
+add_action(
+	'admin_init',
+	function () {
+		if ( '1.3.0' === get_option( 'ik_mf_crm_sync' ) || ! current_user_can( 'manage_woocommerce' ) ) {
+			return;
+		}
+		$ids = get_posts(
+			array(
+				'post_type'      => 'shop_coupon',
+				'post_status'    => 'publish',
+				'posts_per_page' => -1,
+				'fields'         => 'ids',
+				'meta_key'       => '_ik_mf_email',
+			)
+		);
+		$n = 0;
+		foreach ( $ids as $id ) {
+			$c = new WC_Coupon( $id );
+			if ( ik_mf_sync_crm( $c, (int) $c->get_meta( '_ik_mf_user_id' ) ) ) {
+				$n++;
+			}
+		}
+		update_option( 'ik_mf_crm_sync', '1.3.0', false );
+		update_option( 'ik_mf_crm_sync_result', array( 'time' => time(), 'coupons' => count( $ids ), 'synced' => $n ), false );
+	}
+);
 
 /** Legger et beløp til saldoen for en måned, setter utløp ett år frem. Gir aldri to ganger i samme måned. */
 function ik_mf_topup( WC_Coupon $coupon, $amount, $month ) {
