@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       IK Medlemsfordel
  * Description:       Gir medlemmer i businessmedlemskapet et fast beløp til gode i nettbutikken hver måned. Beløpet ligger i en personlig WooCommerce-kupong per medlem.
- * Version:           1.1.0
+ * Version:           1.2.0
  * Author:            Ingvild Kolnes
  * Requires at least: 6.0
  * Requires PHP:      7.4
@@ -13,7 +13,7 @@
 
 defined( 'ABSPATH' ) || die( "Can't access directly" );
 
-define( 'IK_MF_VERSION', '1.1.0' );
+define( 'IK_MF_VERSION', '1.2.0' );
 define( 'IK_MF_OPTION', 'ik_mf_settings' );
 
 require_once plugin_dir_path( __FILE__ ) . 'modules/updater.php';
@@ -324,13 +324,62 @@ add_filter(
 				return 'Medlemsfordelen din er trukket fra. Vil du spare den, kan du fjerne den i handlekurven.';
 			}
 			if ( WC_Coupon::WC_COUPON_REMOVED === $msg_code ) {
-				return 'Medlemsfordelen er spart til senere.';
+				return 'Medlemsfordelen er spart til senere. ' . ik_mf_reapply_link();
 			}
 		}
 		return $msg;
 	},
 	10,
 	3
+);
+
+/* Knappen «Bruk medlemsfordelen» (Ingvild 01.12.2026): legger medlemsfordelen på igjen etter at den er fjernet. */
+
+/** Lenka som legger medlemsfordelen på igjen. */
+function ik_mf_reapply_url() {
+	return wp_nonce_url( add_query_arg( 'ik_mf_bruk', '1', wc_get_cart_url() ), 'ik_mf_bruk' );
+}
+
+/** Knappen som lenke. */
+function ik_mf_reapply_link() {
+	return '<a class="button ik-medlemsfordel-bruk" href="' . esc_url( ik_mf_reapply_url() ) . '">Bruk medlemsfordelen</a>';
+}
+
+/** Knappen vises bare når medlemmet har fjernet medlemsfordelen, har noe til gode og har noe i handlekurven. */
+function ik_mf_reapply_button() {
+	if ( ! is_user_logged_in() || ! function_exists( 'WC' ) || ! WC()->session || ! WC()->cart ) {
+		return '';
+	}
+	if ( ! WC()->session->get( 'ik_mf_removed' ) || WC()->cart->is_empty() ) {
+		return '';
+	}
+	list( $balance, , $coupon ) = ik_mf_balance( get_current_user_id() );
+	if ( ! $coupon || $balance <= 0 ) {
+		return '';
+	}
+	return '<p class="ik-medlemsfordel-knapp">' . ik_mf_reapply_link() . '</p>';
+}
+
+/** Når knappen trykkes: legg medlemsfordelen på igjen og gå tilbake til handlekurven. */
+add_action(
+	'wp_loaded',
+	function () {
+		if ( empty( $_GET['ik_mf_bruk'] ) || ! is_user_logged_in() ) { // phpcs:ignore WordPress.Security.NonceVerification
+			return;
+		}
+		$nonce = isset( $_GET['_wpnonce'] ) ? sanitize_text_field( wp_unslash( $_GET['_wpnonce'] ) ) : '';
+		if ( ! wp_verify_nonce( $nonce, 'ik_mf_bruk' ) || ! function_exists( 'WC' ) || ! WC()->session || ! WC()->cart ) {
+			return;
+		}
+		WC()->session->set( 'ik_mf_removed', false );
+		list( $balance, , $coupon ) = ik_mf_balance( get_current_user_id() );
+		if ( $coupon && $balance > 0 && ! WC()->cart->is_empty() && ! WC()->cart->has_discount( $coupon->get_code() ) ) {
+			WC()->cart->apply_coupon( $coupon->get_code() );
+		}
+		wp_safe_redirect( wc_get_cart_url() );
+		exit;
+	},
+	30
 );
 
 /* ---------------------------------------------------------------------------
@@ -421,7 +470,7 @@ function ik_mf_account_text( $user_id = 0 ) {
 }
 
 add_shortcode( 'ik_medlemsfordel', function () {
-	return ik_mf_account_text();
+	return ik_mf_account_text() . ik_mf_reapply_button();
 } );
 add_action( 'woocommerce_account_dashboard', function () {
 	echo ik_mf_account_text(); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped i funksjonen.

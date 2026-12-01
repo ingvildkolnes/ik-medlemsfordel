@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.2.0 - 01.12.2026
+- Knappen «Bruk medlemsfordelen» (Ingvild 01.12.2026). Vises når medlemmet har fjernet medlemsfordelen i handlekurven: i meldingen «Medlemsfordelen er spart til senere.» og under teksten fra kortkoden [ik_medlemsfordel]. Knappen legger medlemsfordelen på igjen og sender medlemmet tilbake til handlekurven.
+
 ## 1.1.0 - 23.11.2026
 - Oppdatering fra GitHub (modules/updater.php, samme som de andre egne pluginene). Update URI: github.com/ingvildkolnes/ik-medlemsfordel.
 
